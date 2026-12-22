@@ -1,0 +1,96 @@
+[
+  {
+    "name": "runMode",
+    "type": "select",
+    "label": "运行模式",
+    "options": [
+      "连续跟任务（过完对话继续找下个任务点）",
+      "单次寻路（到达任务点后停止）"
+    ],
+    "default": "连续跟任务（过完对话继续找下个任务点）"
+  },
+  {
+    "name": "trackQuestColor",
+    "type": "select",
+    "label": "追踪的任务标记样式",
+    "options": [
+      "全部任务(黄+蓝+紫+严格红/绿)",
+      "常规(黄+蓝+紫)",
+      "仅黄色(魔神/传说/邀约)",
+      "仅蓝色(世界任务)",
+      "仅紫色(每日委托)"
+    ],
+    "default": "全部任务(黄+蓝+紫+严格红/绿)"
+  },
+  {
+    "name": "enableAutoSkip",
+    "type": "checkbox",
+    "label": "联动 BetterGI「自动剧情」（沿用你的全局自动剧情设置，含后台/等语音）",
+    "default": true
+  },
+  {
+    "name": "enableAutoPick",
+    "type": "checkbox",
+    "label": "同时开启「自动拾取」（关闭则只在到达任务点时自动按 F 交互）",
+    "default": false
+  },
+  {
+    "name": "autoInteract",
+    "type": "checkbox",
+    "label": "靠近任务点后自动按 F 交互（进门/对话/调查等）",
+    "default": true
+  },
+  {
+    "name": "enableSprint",
+    "type": "checkbox",
+    "label": "远距离自动冲刺（Shift，距离 > 14m 时触发，靠近后自动减速防冲过头）",
+    "default": true
+  },
+  {
+    "name": "autoPressV",
+    "type": "checkbox",
+    "label": "丢失目标或启动时自动按 V 显示任务追踪指引",
+    "default": true
+  },
+  {
+    "name": "drawDebug",
+    "type": "checkbox",
+    "label": "在遮罩窗口绘制识别框（方便调试观察）",
+    "default": true
+  },
+  {
+    "name": "sep1",
+    "type": "separator",
+    "label": "参数微调"
+  },
+  {
+    "name": "arriveDistance",
+    "type": "input-text",
+    "label": "触发 F 交互的距离（米，默认 1）",
+    "default": "1"
+  },
+  {
+    "name": "yawGain",
+    "type": "input-text",
+    "label": "镜头转向灵敏度（默认 0.42，晃动就调小、转太慢就调大）",
+    "default": "0.42"
+  },
+  {
+    "name": "maxYawStep",
+    "type": "input-text",
+    "label": "单次最大转向像素（默认 260）",
+    "default": "260"
+  },
+  {
+    "name": "pauseKey",
+    "type": "input-text",
+    "label": "暂停/恢复快捷键（如 F10、F9、P，留空禁用）",
+    "default": "F10"
+  },
+  {
+    "name": "maxMinutes",
+    "type": "input-text",
+    "label": "最长运行时长（分钟，0 表示不限制，默认 30）",
+    "default": "30"
+  }
+]

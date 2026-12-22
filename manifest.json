@@ -1,0 +1,18 @@
+{
+  "manifest_version": 1,
+  "name": "过剧情自动寻路",
+  "version": "1.2.0",
+  "bgi_version": "0.68.0",
+  "description": "支持大世界与秘境/剧情副本自动识别全部常见任务标记样式（黄/蓝/紫/红/绿、菱形、门入口、带距离文字图标），自动转向寻路并在靠近任务点 1 米时自动按 F 交互；联动 BetterGI 自动剧情。按 F10 可随时暂停。",
+  "authors": [
+    {
+      "name": "Local Custom"
+    }
+  ],
+  "settings_ui": "settings.json",
+  "main": "main.js",
+  "library": [
+    ".",
+    "src"
+  ]
+}
