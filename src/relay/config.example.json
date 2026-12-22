@@ -1,0 +1,20 @@
+{
+  "baseUrl": "https://your-relay.example/v1",
+  "apiKey": "",
+  "vision": {
+    "protocol": "chat",
+    "model": "",
+    "extra": {}
+  },
+  "search": {
+    "enabled": true,
+    "protocol": "responses",
+    "model": "",
+    "extra": {
+      "tools": [{ "type": "web_search" }],
+      "tool_choice": "required"
+    }
+  },
+  "cooldownSeconds": 12,
+  "maxDecisions": 30
+}

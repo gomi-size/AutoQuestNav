@@ -936,6 +936,31 @@ export class QuestVision {
         }
     }
 
+    // 仅导出中央视野，避开常见 HUD、聊天、队伍栏和底部 UID。
+    saveRouteView(region, path) {
+        const w = region.Width;
+        const h = region.Height;
+        const scale = Math.min(1, 960 / w, 540 / h);
+        const bgr = this._toBgrMat(region.SrcMat);
+        const small = new cv.Mat();
+        try {
+            const width = Math.round(w * scale);
+            const height = Math.round(h * scale);
+            Cv2.Resize(bgr.mat, small, new cv.Size(width, height), 0, 0, cv.InterpolationFlags.Area);
+            const black = new cv.Scalar(0, 0, 0);
+            for (const [x, y, dx, dy] of [
+                [0, 0, .26, .39], [0, .54, .32, .46], [.77, 0, .23, 1], [0, .87, 1, .13]
+            ]) {
+                const r = clampRect(width * x, height * y, width * dx, height * dy, width, height);
+                Cv2.Rectangle(small, new cv.Rect(r.x, r.y, r.w, r.h), black, -1);
+            }
+            return file.WriteImageSync(path, small) && file.IsFile(path);
+        } finally {
+            safeDispose(small);
+            if (bgr.owned) safeDispose(bgr.mat);
+        }
+    }
+
     resetMotionBaseline() {
         safeDispose(this.prevSmallGray);
         this.prevSmallGray = null;

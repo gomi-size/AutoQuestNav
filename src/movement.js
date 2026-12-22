@@ -2,8 +2,9 @@
  * 安全的键鼠控制封装：记录按下的按键，保证暂停、切出主界面、异常或退出时全部释放。
  */
 export class MovementController {
-    constructor(config) {
+    constructor(config, guard) {
         this.config = config;
+        this.guard = guard;
         this.held = {
             W: false,
             A: false,
@@ -18,6 +19,7 @@ export class MovementController {
     setKey(key, down) {
         const k = key.toUpperCase();
         if (down) {
+            if (this.guard.paused()) return;
             if (!this.held[k]) {
                 keyDown(k);
                 this.held[k] = true;
@@ -53,8 +55,14 @@ export class MovementController {
         return !!this.held.W;
     }
 
+    press(key) {
+        if (this.guard.paused()) return false;
+        keyPress(key);
+        return true;
+    }
+
     turnHorizontal(dx) {
-        if (!Number.isFinite(dx) || Math.abs(dx) < 1) {
+        if (!Number.isFinite(dx) || Math.abs(dx) < 1 || this.guard.paused()) {
             return;
         }
         const limit = this.config.maxYawStep;
@@ -63,7 +71,7 @@ export class MovementController {
     }
 
     turnVertical(dy) {
-        if (!Number.isFinite(dy) || Math.abs(dy) < 1) {
+        if (!Number.isFinite(dy) || Math.abs(dy) < 1 || this.guard.paused()) {
             return;
         }
         const clamped = Math.max(-140, Math.min(140, Math.round(dy)));
@@ -113,8 +121,7 @@ export class MovementController {
 
         if (canSprint) {
             this.lastSprintTs = now;
-            keyDown("LSHIFT");
-            this.held.LSHIFT = true;
+            this.setKey("LSHIFT", true);
             return { didSprint: true, didFineStep: false };
         }
 
@@ -123,19 +130,18 @@ export class MovementController {
 
     async finishSprintTap(durationMs = 80) {
         if (this.held.LSHIFT) {
-            await sleep(durationMs);
+            await this.guard.wait(durationMs);
             this.setKey("LSHIFT", false);
         }
     }
 
     async finishFineStep(durationMs = 170) {
-        await sleep(durationMs);
+        await this.guard.wait(durationMs);
         this.forward(false);
     }
 
     async jump() {
-        keyPress("SPACE");
-        await sleep(180);
+        if (this.press("SPACE")) await this.guard.wait(180);
     }
 
     async strafeUnstuck() {
@@ -144,12 +150,14 @@ export class MovementController {
 
         this.forward(false);
         this.setKey(strafeKey, true);
-        await sleep(420);
-        keyPress("SPACE");
-        await sleep(220);
-        this.forward(true);
-        await sleep(360);
-        this.setKey(strafeKey, false);
+        try {
+            if (!await this.guard.wait(420)) return;
+            if (!this.press("SPACE") || !await this.guard.wait(220)) return;
+            this.forward(true);
+            await this.guard.wait(360);
+        } finally {
+            this.setKey(strafeKey, false);
+        }
     }
 
     async turnByAngle(angleDeg, dpiScale) {
@@ -160,10 +168,11 @@ export class MovementController {
         let remaining = px;
         while (Math.abs(remaining) > 0) {
             const step = Math.sign(remaining) * Math.min(stepLimit, Math.abs(remaining));
-            moveMouseBy(step, 0);
+            if (this.guard.paused()) return;
+            this.turnHorizontal(step);
             remaining -= step;
             if (Math.abs(remaining) > 0) {
-                await sleep(45);
+                if (!await this.guard.wait(45)) return;
             }
         }
     }
