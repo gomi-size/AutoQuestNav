@@ -1,5 +1,44 @@
 [
   {
+    "name": "navBackend",
+    "type": "select",
+    "label": "寻路后端模式（Python 模式需在调度器启用「JS HTTP 权限」并运行 python_service/start.ps1）",
+    "options": [
+      "Python AI 寻路（推荐，深度避障+A*）",
+      "仅本地 JS 寻路（兼容旧 Node 转接）"
+    ],
+    "default": "Python AI 寻路（推荐，深度避障+A*）"
+  },
+  {
+    "name": "pythonServiceUrl",
+    "type": "input-text",
+    "label": "Python 本地服务地址（默认 http://127.0.0.1:8765）",
+    "default": "http://127.0.0.1:8765"
+  },
+  {
+    "name": "enableDepthAvoid",
+    "type": "checkbox",
+    "label": "启用深度估计 + A* 避障（Python 模式生效，RTX 4050 DirectML 加速）",
+    "default": true
+  },
+  {
+    "name": "enablePythonLlm",
+    "type": "checkbox",
+    "label": "复杂场景（高低差/卡住/目标消失）启用 LLM 路线兜底（复用 src/relay/config.local.json）",
+    "default": true
+  },
+  {
+    "name": "enablePythonDebug",
+    "type": "checkbox",
+    "label": "保存 Python 深度/路径调试图（python_service/runtime/debug_nav.jpg）",
+    "default": false
+  },
+  {
+    "name": "sep0",
+    "type": "separator",
+    "label": "任务与交互设置"
+  },
+  {
     "name": "runMode",
     "type": "select",
     "label": "运行模式",
@@ -55,7 +94,7 @@
   {
     "name": "drawDebug",
     "type": "checkbox",
-    "label": "在遮罩窗口绘制识别框（方便调试观察）",
+    "label": "在遮罩窗口绘制识别框与 A* 规划路径",
     "default": true
   },
   {

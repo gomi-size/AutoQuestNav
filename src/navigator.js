@@ -8,12 +8,16 @@
 import { OnlineRoute, questName } from "./onlineRoute.js";
 
 export class QuestNavigator {
-    constructor(config, vision, movement, guard) {
+    constructor(config, vision, movement, guard, pythonClient = null) {
         this.config = config;
         this.vision = vision;
         this.movement = movement;
         this.guard = guard;
-        this.online = new OnlineRoute();
+        this.pythonClient = pythonClient;
+        this.online = new OnlineRoute(pythonClient, config);
+        this.lastWorldMarker = null;
+        this.lastMarkerNorm = null;
+        this.lastObstacleLogTs = 0;
 
         this.startTs = Date.now();
         this.lastOcrTs = 0;
@@ -99,7 +103,7 @@ export class QuestNavigator {
             }
 
             const interrupted = this.guard.interrupted;
-            if (!this.guard.beginFrame()) {
+            if (!await this.guard.beginFrame()) {
                 await sleep(100);
                 continue;
             }
@@ -112,6 +116,8 @@ export class QuestNavigator {
                 this.lastQuestText = "";
                 this.lastVerticalHint = "flat";
                 this.vision.lastMarker = null;
+                this.lastWorldMarker = null;
+                this.lastMarkerNorm = null;
                 this.vision.resetMotionBaseline();
                 this.online.reset();
             }
@@ -210,12 +216,87 @@ export class QuestNavigator {
                     this.vision.clearOverlay(region);
                     action = { type: "arrive", prompt, reason: `任务栏距离 ${this.lastKnownDistance}m <= ${this.config.arriveDistance}m` };
                 } else {
-                    // 4. 检测 3D 视口内的全样式任务标
-                    const marker = this.vision.findWorldQuestMarker(region);
-                    const mmMarker = marker ? null : this.vision.findMinimapMarkerAngle(region, uiInfo);
+                    // 4. 检测 3D 视口内的全样式任务标（优先 Python 本地 AI 服务：OpenCV + Depth + A*）
+                    let marker = null;
+                    let mmMarker = null;
+                    let pyDecision = null;
+                    let pathPoints = null;
+
+                    if (this.pythonClient && this.config.usePythonService) {
+                        const frameFile = this.pythonClient.nextFrameName();
+                        if (this.vision.saveNavFrame(region, frameFile)) {
+                            const pyRes = await this.pythonClient.navigate({
+                                session: this.guard.session,
+                                image_path: frameFile,
+                                scene: uiInfo.mode,
+                                quest_text: this.lastQuestText,
+                                distance: this.lastKnownDistance,
+                                vertical_hint: this.lastVerticalHint,
+                                enabled_styles: this.config.enabledStyleIds,
+                                need_depth: this.config.enableDepthAvoid,
+                                save_debug: this.config.enablePythonDebug,
+                                paimon_box: [uiInfo.x, uiInfo.y, uiInfo.w, uiInfo.h],
+                                last_marker_norm: this.lastMarkerNorm
+                            });
+                            if (pyRes && pyRes.ok) {
+                                pyDecision = pyRes;
+                                pathPoints = pyRes.path_points || null;
+                                if (pyRes.marker && pyRes.marker.found) {
+                                    const rw = region.Width;
+                                    const rh = region.Height;
+                                    const mw = Math.round(pyRes.marker.w * rw);
+                                    const mh = Math.round(pyRes.marker.h * rh);
+                                    const mcx = pyRes.marker.cx * rw;
+                                    const mcy = pyRes.marker.cy * rh;
+                                    const mx = Math.round(mcx - mw * 0.5);
+                                    const my = Math.round(mcy - mh * 0.5);
+                                    const badgeDist = this.vision.readMarkerDistanceBadge(
+                                        region,
+                                        { x: mx, y: my, w: mw, h: mh },
+                                        rh / 1080.0
+                                    );
+                                    // 红/绿任务标在 Python 侧无 OCR，必须在 BetterGI 侧确认下方出现 xxm 距离标签，防误追血条/植被/红点
+                                    const needBadge = pyRes.marker.color === "red" || pyRes.marker.color === "green";
+                                    if (!needBadge || badgeDist !== null) {
+                                        marker = {
+                                            color: pyRes.marker.color,
+                                            styleLabel: pyRes.marker.style,
+                                            x: mx,
+                                            y: my,
+                                            w: mw,
+                                            h: mh,
+                                            cx: mcx,
+                                            cy: mcy,
+                                            distance: badgeDist,
+                                            score: pyRes.marker.score
+                                        };
+                                        this.lastMarkerNorm = [pyRes.marker.cx, pyRes.marker.cy];
+                                    }
+                                } else if (pyRes.minimap && pyRes.minimap.found) {
+                                    mmMarker = {
+                                        color: pyRes.minimap.color,
+                                        angle: pyRes.minimap.angle_deg,
+                                        screenX: pyRes.minimap.screen_x * region.Width,
+                                        screenY: pyRes.minimap.screen_y * region.Height
+                                    };
+                                }
+                            }
+                        }
+                    }
+
+                    // Python 服务不可用或兼容模式时，回退到本地 JS 视觉识别
+                    if (!pyDecision) {
+                        marker = this.vision.findWorldQuestMarker(region);
+                        mmMarker = marker ? null : this.vision.findMinimapMarkerAngle(region, uiInfo);
+                        if (marker) {
+                            this.lastMarkerNorm = [marker.cx / region.Width, marker.cy / region.Height];
+                        }
+                    }
+                    this.lastWorldMarker = marker;
+
                     // 识别可能耗时较长，先让热键回调有机会处理。
                     if (!await this.guard.wait(1)) continue;
-                    this.vision.drawOverlay(region, marker, mmMarker);
+                    this.vision.drawOverlay(region, marker, mmMarker, pathPoints);
 
                     if (marker) {
                         this.lastFoundMarkerTs = now;
@@ -258,7 +339,20 @@ export class QuestNavigator {
                                 this.lastVPressTs = now;
                             }
 
-                            moveResult = this.movement.steerToMarker(marker, region.Width, region.Height, this.lastKnownDistance, now);
+                            if (pyDecision && pyDecision.depth_used && pyDecision.obstacle_ahead) {
+                                if (now - this.lastObstacleLogTs > 1500) {
+                                    this.lastObstacleLogTs = now;
+                                    log.info("深度+A* 避障：{reason}（{ms}ms）", pyDecision.reason, pyDecision.cost_ms);
+                                }
+                                action = {
+                                    type: "avoid_strafe",
+                                    dir: pyDecision.action === "left" || pyDecision.action === "right" ? pyDecision.action : null,
+                                    yawDeg: pyDecision.yaw_deg,
+                                    dpi: genshin.screenDpiScale
+                                };
+                            } else {
+                                moveResult = this.movement.steerToMarker(marker, region.Width, region.Height, this.lastKnownDistance, now);
+                            }
 
                             // 卡住检测
                             if (this.movement.isMovingForward() && !moveResult.didFineStep) {
@@ -358,6 +452,23 @@ export class QuestNavigator {
                     }
                     const abort = await this._handleStuck();
                     if (abort) break;
+                } else if (action.type === "avoid_strafe") {
+                    await this.movement.turnByAngle(action.yawDeg, action.dpi);
+                    if (action.dir) {
+                        const key = action.dir === "left" ? "A" : "D";
+                        this.movement.forward(false);
+                        this.movement.setKey(key, true);
+                        try {
+                            await this.guard.wait(260);
+                            this.movement.forward(true);
+                            await this.guard.wait(180);
+                        } finally {
+                            this.movement.setKey(key, false);
+                        }
+                    } else {
+                        this.movement.forward(true);
+                        await this.guard.wait(180);
+                    }
                 } else if (action.type === "turn_angle") {
                     log.debug("根据小地图转向 {deg}°", Math.round(action.deg));
                     await this.movement.turnByAngle(action.deg, action.dpi);

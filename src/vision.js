@@ -147,9 +147,11 @@ export class QuestVision {
         this.lastMarker = null;
         this.debugPenTarget = null;
         this.debugPenMinimap = null;
+        this.debugPenPath = null;
         try {
             this.debugPenTarget = new Pen(Color.Lime, 2);
             this.debugPenMinimap = new Pen(Color.Orange, 2);
+            this.debugPenPath = new Pen(Color.Cyan, 2);
         } catch {
             // 某些环境不支持自定义 Pen 时降级忽略绘制
         }
@@ -214,6 +216,8 @@ export class QuestVision {
         const regions = [
             // 左上：派蒙/秘境退出按钮 + 小地图 + 任务追踪文字
             clampRect(0, 0, width * 0.24, height * 0.36, width, height),
+            // 顶部左侧菜单图标与红点角标
+            clampRect(0, 0, width * 0.38, height * 0.11, width, height),
             // 右上：功能图标 + 延迟
             clampRect(width * 0.65, 0, width * 0.35, height * 0.14, width, height),
             // 右侧：队伍列表 + 大招图标
@@ -936,6 +940,33 @@ export class QuestVision {
         }
     }
 
+    // 保存完整导航帧（缩放至 <= 1280x720）供 Python 本地服务识别任务标与深度图（仅 127.0.0.1 本机读取）
+    saveNavFrame(region, filename) {
+        const w = region.Width;
+        const h = region.Height;
+        const scale = Math.min(1, 1280 / w, 720 / h);
+        const bgr = this._toBgrMat(region.SrcMat);
+        const out = scale < 0.99 ? new cv.Mat() : null;
+        try {
+            const target = out || bgr.mat;
+            if (out) {
+                Cv2.Resize(
+                    bgr.mat,
+                    out,
+                    new cv.Size(Math.round(w * scale), Math.round(h * scale)),
+                    0,
+                    0,
+                    cv.InterpolationFlags.Area
+                );
+            }
+            const path = "python_service/runtime/" + filename;
+            return file.WriteImageSync(path, target) && file.IsFile(path);
+        } finally {
+            safeDispose(out);
+            if (bgr.owned) safeDispose(bgr.mat);
+        }
+    }
+
     // 仅导出中央视野，避开常见 HUD、聊天、队伍栏和底部 UID。
     saveRouteView(region, path) {
         const w = region.Width;
@@ -966,7 +997,7 @@ export class QuestVision {
         this.prevSmallGray = null;
     }
 
-    drawOverlay(region, worldMarker, minimapMarker) {
+    drawOverlay(region, worldMarker, minimapMarker, pathPoints = null) {
         if (!this.config.drawDebug) return;
         try {
             if (worldMarker && this.debugPenTarget) {
@@ -987,6 +1018,28 @@ export class QuestVision {
             } else if (region.DrawingBoard) {
                 region.DrawingBoard.Clear("AutoQuestNav_Minimap");
             }
+            // 绘制 Python A* 规划航线的前瞻线段
+            if (pathPoints && pathPoints.length >= 2 && this.debugPenPath) {
+                const w = region.Width;
+                const h = region.Height;
+                const last = pathPoints.length - 1;
+                const pStart = pathPoints[0];
+                const pMid = pathPoints[Math.floor(last * 0.45)];
+                const pEnd = pathPoints[last];
+                region.DrawLine(
+                    Math.round(pStart[0] * w), Math.round(pStart[1] * h),
+                    Math.round(pMid[0] * w), Math.round(pMid[1] * h),
+                    "AutoQuestNav_Path1", this.debugPenPath
+                );
+                region.DrawLine(
+                    Math.round(pMid[0] * w), Math.round(pMid[1] * h),
+                    Math.round(pEnd[0] * w), Math.round(pEnd[1] * h),
+                    "AutoQuestNav_Path2", this.debugPenPath
+                );
+            } else if (region.DrawingBoard) {
+                region.DrawingBoard.Clear("AutoQuestNav_Path1");
+                region.DrawingBoard.Clear("AutoQuestNav_Path2");
+            }
         } catch {
             // 忽略遮罩绘图异常
         }
@@ -997,6 +1050,8 @@ export class QuestVision {
             if (region && region.DrawingBoard) {
                 region.DrawingBoard.Clear("AutoQuestNav_Target");
                 region.DrawingBoard.Clear("AutoQuestNav_Minimap");
+                region.DrawingBoard.Clear("AutoQuestNav_Path1");
+                region.DrawingBoard.Clear("AutoQuestNav_Path2");
             }
         } catch {
             // 忽略
@@ -1026,5 +1081,6 @@ export class QuestVision {
         safeDispose(this.prevSmallGray);
         safeDispose(this.debugPenTarget);
         safeDispose(this.debugPenMinimap);
+        safeDispose(this.debugPenPath);
     }
 }

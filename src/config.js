@@ -23,8 +23,15 @@ export function loadConfig() {
     const s = typeof settings !== "undefined" && settings ? settings : {};
     const runMode = String(s.runMode || "连续跟任务（过完对话继续找下个任务点）");
     const colorMode = String(s.trackQuestColor || "全部任务(黄+蓝+紫+严格红/绿)");
+    const navBackend = String(s.navBackend || "Python AI 寻路（推荐，深度避障+A*）");
+    const rawUrl = String(s.pythonServiceUrl || "http://127.0.0.1:8765").trim().replace(/\/+$/, "");
 
     return {
+        usePythonService: navBackend.indexOf("Python") !== -1,
+        pythonServiceUrl: rawUrl || "http://127.0.0.1:8765",
+        enableDepthAvoid: parseBool(s.enableDepthAvoid, true),
+        enablePythonLlm: parseBool(s.enablePythonLlm, true),
+        enablePythonDebug: parseBool(s.enablePythonDebug, false),
         continuousMode: runMode.indexOf("单次") === -1,
         enabledStyleIds: selectQuestStyles(colorMode),
         colorModeLabel: colorMode,

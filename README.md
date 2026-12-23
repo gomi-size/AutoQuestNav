@@ -1,23 +1,33 @@
-# 过剧情自动寻路（AutoQuestNav v1.2.0）
+# 过剧情自动寻路（AutoQuestNav v2.0.0）
 
-用于 **BetterGI v0.68.0+** 的 JS 脚本：支持**大世界 + 秘境/剧情副本**自动识别原神全类型任务标记并寻路接近；距离达到 **1 米**时立即停步并调用键盘 **`F`** 键交互，联动 BetterGI 「自动剧情」过完对话后继续追踪下一个任务点。
+**JavaScript (BetterGI) + Python 本地 AI 服务（`127.0.0.1:8765`）** 架构：
+* **BetterGI 端**：负责截图、主界面/秘境识别、任务栏 OCR、`AutoSkip` 自动剧情联动、键鼠执行与 1 米按 `F` 交互。
+* **Python 端**（独立于 `python_service\.venv\`，不影响 Windows 系统与现有 Anaconda）：
+  * **前台/鼠标接管保护**（`/guard/status`）：纯内存管道驱动 `GameFocus.cs`，消除旧版 `control.json` 文件锁冲突。
+  * **OpenCV 全类型任务标识别**（黄/蓝/紫/红/绿 + 菱形/双层尖刺菱形/门入口/蓝菱形模板 + 小地图点标与区域光圈）。
+  * **Depth Anything V2 Small ONNX**（优先 RTX 4050 **DirectML** 加速，无需安装 CUDA Toolkit）→ 相对深度障碍/落差代价图 → **2D A\* 局部避障路径规划**。
+  * **YOLO 自定义模型预留接口**（`python_service/models/genshin_yolo.onnx`，后续自标原神门/电梯/机关模型放进去即自动加载）。
+  * **可选 LLM/搜索兜底**（`/advise`）：自动复用 `src/relay/config.local.json`（不复制密钥）。
 
-## v1.2.0 更新内容
-1. **修复进秘境/剧情副本后不跟随的问题**：此前仅识别大世界左上角派蒙图标，进入「邪眼实验现场」等副本后左上角变为白色圆圈退出图标 `[←]`，脚本误判为对话/过场而暂停。现已加入 `Assets/in_domain.png`（带绿幕遮罩 + 防白屏误判），大世界与秘境副本均可正常寻路。
-2. **补全原神全部常见任务点样式**（定义在 `src/questStyles.js`）：
-   * **黄色/金色**（魔神任务、传说任务、邀约事件、通用追踪标）：内置 `yellow_track_point_28x.png`（官方菱形）、`yellow_diamond_42x.png`（实机双层四角尖刺菱形）、`yellow_door_icon.png`（门/秘境入口图标）。
-   * **蓝色/青蓝**（世界任务、功能解锁）：内置 `blue_track_point_28x.png`。
-   * **紫色/洋红**（每日委托、特殊任务标）。
-   * **红色/绯红**（部族纪闻、讨伐目标；严格要求下方识别到 `xxm` 距离标签，防误追血条）。
-   * **绿色/翠绿**（限时活动、特殊机关；严格要求下方识别到 `xxm` 距离标签，防误追植被）。
-   * **任意内部图标兼容**（感叹号 `!`、放大镜、气泡、双剑、钥匙、机关、屏幕边缘箭头）：通过闭运算融合 + 深色描边校验 + 图标下方 `xxm` 距离标签 OCR 强确认统一捕获。
-   * **小地图兜底**：支持点状多色标记 + 任务区域光圈质心。
-3. **靠近任务点 1 米自动按键盘 `F`**：
-   * 默认 `arriveDistance = 1` 米。
-   * 读取 3D 图标正下方的实时距离（如 `54m`），并与左侧任务栏距离做防抖融合（防止单帧误识导致提前停下）。
-   * 自适应减速：距离 ≤ 14m 停止冲刺；≤ 5m 改用短脉冲碎步前进并加密 OCR 采样；≤ 1m 立即松开移动键并按 `F`（若 2.2m 内已出现 `F` 交互提示也会触发交互防止撞墙空转）。
+---
 
-## 使用说明
-1. 在 BetterGI 调度器里选中配置组中的 **`过剧情自动寻路`**（若曾手动保存过旧参数，请确认「触发 F 交互的距离」为 `1`）。
-2. 启动原神并运行配置组（推荐游戏窗口保持 **`1920x1080`**）。
-3. 随时按 **`F10`** 暂停/恢复，再按一次继续。
+## 启动步骤（不影响系统）
+
+### 1. 开启 BetterGI HTTP 权限（只需一次）
+* 打开 BetterGI → **调度器 → 通用设置** → 启用 **「JS HTTP 权限」**。
+* [manifest.json](file:///E:/BetterGI/User/JsScript/AutoQuestNav/manifest.json) 已配置 `"http_allowed_urls": ["http://127.0.0.1:8765/*"]`。
+
+### 2. 启动 Python 本地服务
+在 PowerShell 运行：
+```powershell
+powershell -ExecutionPolicy Bypass -File "E:\BetterGI\User\JsScript\AutoQuestNav\python_service\start.ps1"
+```
+看到 `[AutoQuestNav-Py] 启动完成 | Depth=OK(...)` 后保持该窗口打开。
+
+### 3. 运行 BetterGI 脚本
+启动原神，在 BetterGI 调度器运行 **`过剧情自动寻路`**。
+* **按 `F10`**：随时手动暂停/恢复。
+* **动鼠标 / 切出原神窗口**：自动暂停，切回且鼠标静止 3 秒后自动恢复。
+* **靠近任务点 `1m`**：自动停步并调用键盘 **`F`**。
+
+> 如需切回旧版纯 JS + Node 模式：在脚本设置里把「寻路后端模式」改为「仅本地 JS 寻路」，仍可使用 `src/relay/bridge.mjs`（已完整保留作为备份）。

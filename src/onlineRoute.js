@@ -25,7 +25,10 @@ export function allowedAction(reply) {
 }
 
 export class OnlineRoute {
-    constructor() {
+    constructor(pythonClient = null, config = null) {
+        this.pythonClient = pythonClient;
+        this.config = config;
+        this.cooldown = 12000;
         this.nextCheck = 0;
         this.nextCall = 0;
         this.session = "";
@@ -38,6 +41,10 @@ export class OnlineRoute {
     reset() {
         this.hold = false;
         this.askedQuest = "";
+    }
+
+    _usePythonLlm() {
+        return !!(this.pythonClient && this.config && this.config.enablePythonLlm && this.pythonClient.llmConfigured);
     }
 
     _readLive(now, session) {
@@ -61,6 +68,13 @@ export class OnlineRoute {
     }
 
     active(now, guardSession) {
+        if (this._usePythonLlm()) {
+            this.session = guardSession;
+            return true;
+        }
+        if (this.config && this.config.usePythonService) {
+            return false;
+        }
         if (now >= this.nextCheck) {
             this.nextCheck = now + 1000;
             const info = this._readLive(now, guardSession);
@@ -84,6 +98,8 @@ export class OnlineRoute {
         if (nav.lastVerticalHint !== "flat") return "高低差";
         const name = questName(nav.lastQuestText);
         if (lost && name.length >= 2 && now - nav.lastFoundMarkerTs > 2500) return "目标消失";
+        // 深度寻路正常工作时不为首次识别或任务文字波动反复停步。
+        if (this._usePythonLlm() && this.config.enableDepthAvoid) return "";
         if (!lost && !name && !this.askedQuest) return "识别目标";
         return name.length >= 2 && this.askedQuest !== name ? "新任务" : "";
     }
@@ -95,6 +111,99 @@ export class OnlineRoute {
         this.nextCall = Date.now() + this.cooldown;
         // 停稳后取图，避免把冲刺或自动转向之前的画面交给模型。
         if (!await nav.guard.wait(240)) return;
+        if (this._usePythonLlm()) {
+            const routeFile = this.pythonClient.nextRouteName();
+            const relPath = "python_service/runtime/" + routeFile;
+            const frame = captureGameRegion();
+            let state;
+            try {
+                const ui = vision.detectPlayableUi(frame);
+                if (!ui || ui.mode !== nav.lastUiMode) return;
+                const tracker = vision.readQuestTracker(frame, ui);
+                const marker = nav.lastWorldMarker || vision.findWorldQuestMarker(frame);
+                if (!marker && !tracker.text) return;
+                const distance = marker?.distance ?? tracker.distance;
+                if (distance !== null && distance <= nav.config.arriveDistance &&
+                    (tracker.verticalHint === "flat" || vision.detectInteractPrompt(frame).found)) return;
+                state = {
+                    image_path: routeFile,
+                    reason,
+                    quest: questName(tracker.text),
+                    scene: ui.mode,
+                    height: tracker.verticalHint,
+                    distance,
+                    marker: marker ? [marker.cx / frame.Width, marker.cy / frame.Height] : null
+                };
+                vision.resetMotionBaseline();
+                vision.computeFrameMotion(frame);
+                if (!vision.saveRouteView(frame, relPath)) return;
+            } finally {
+                frame.Dispose();
+            }
+            this.askedQuest = state.quest || "(无文字)";
+            log.info("Python LLM 辅助正在判断路线（{reason}），已停步", reason);
+            const started = Date.now();
+            const session = nav.guard.session;
+            const revision = nav.guard.revision;
+            const expired = () => Date.now() - started > 45000 ||
+                (nav.config.maxMinutes > 0 && Date.now() - nav.startTs > nav.config.maxMinutes * 60000);
+            let reply, finished = false;
+            // 等待模型时独立刷新前台保护，保留原来的心跳超时和接管规则。
+            this.pythonClient.advise(state).then(value => {
+                reply = value;
+                finished = true;
+            }, () => { finished = true; });
+            while (!finished) {
+                if (expired() || !await nav.guard.wait(150)) return;
+            }
+            await nav.guard.refreshAsync(true);
+            this.nextCall = Date.now() + this.cooldown;
+            if (expired() || nav.guard.paused() || session !== nav.guard.session ||
+                revision !== nav.guard.revision) return;
+            if (!reply || !reply.ok) {
+                log.warn("Python LLM 建议不可用，恢复本地/A* 导航（{status}）", reply?.error || "unknown");
+                return;
+            }
+            const action = allowedAction(reply);
+            if (!action) return;
+            const current = captureGameRegion();
+            try {
+                const ui = vision.detectPlayableUi(current);
+                if (!ui || ui.mode !== state.scene) return;
+                const tracker = vision.readQuestTracker(current, ui);
+                if (questName(tracker.text) !== state.quest || tracker.verticalHint !== state.height ||
+                    (tracker.distance !== null && state.distance !== null && Math.abs(tracker.distance - state.distance) > 3) ||
+                    vision.computeFrameMotion(current) > 0.35) {
+                    log.info("等待期间画面或任务已变化，丢弃旧建议");
+                    return;
+                }
+            } finally {
+                current.Dispose();
+            }
+            if (expired() || !await nav.guard.wait(1)) return;
+            log.info("Python LLM：{source}，下一步 {action}", SEARCH[reply.search] || "仅看截图", action);
+            try {
+                if (action === "wait") {
+                    this.hold = true;
+                    this.nextCall = Math.max(this.nextCall, Date.now() + 2000);
+                } else if (action === "look_left" || action === "look_right") {
+                    movement.turnHorizontal(action === "look_left" ? -220 : 220);
+                } else if (action === "look_up" || action === "look_down") {
+                    movement.turnVertical(action === "look_up" ? -90 : 90);
+                } else {
+                    const key = { left: "A", right: "D", forward: "W" }[action];
+                    movement.setKey(key, true);
+                    await nav.guard.wait(action === "forward" ? 360 : 680);
+                }
+            } finally {
+                movement.releaseAll();
+                vision.resetMotionBaseline();
+                nav.lastDistanceCheckTs = nav.lastFrameCheckTs = Date.now();
+                nav.lastOcrTs = 0;
+                nav.lastKnownDistance = nav.lastDistanceCheckVal = nav.pendingDistDrop = null;
+            }
+            return;
+        }
         const time = Date.now();
         const id = time + "-" + Math.floor(Math.random() * 1e9);
         const base = DIR + id;
